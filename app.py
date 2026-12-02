@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+
 """
 
 
@@ -12,12 +12,14 @@ download_files(url_dictionary) — скачать все ссылки из сл�
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 
 import requests  # to make HTTP requests to the API
 from flask import Flask, render_template, request
 from requests.adapters import HTTPAdapter, Retry
-from downloader import ProtDownloader 
+from downloader import ProtDownloader, LIMIT, FILE_TYPES
+from tracker import Tracker, db
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -31,16 +33,7 @@ FILTERS = {
     "keyword": "Ключевое слово (только для человека)",
 }
 
-# Типы файлов для скачивания - из коллаба
-FILE_TYPES = {
-    "cif": ("cifUrl", "cif структура (кристаллографический формат)"),
-    "pdb": ("pdbUrl", "PDB структура (текстовый формат)"),
-    "pae_image": ("paeImageUrl", "PAE image (предсказанная ошибка выравнивания)"),
-    "alphamissense_tsv": (
-        "amAnnotationsUrl",
-        "AlphaMissense annotations (только для человека)",
-    ),
-}
+
 
 FORMATS = {key: (None, None, title) for key, (_, title) in FILE_TYPES.items()}
 FORMATS["all"] = (
@@ -49,14 +42,24 @@ FORMATS["all"] = (
     "все доступные файлы ",
 )  # такая возможность есть только в коллабе, в вебе не нужна ???
 
-UNIPROT_COLUMNS = "accession,protein_name,gene_primary,organism_name,keyword,length"
-LIMIT = 50
+
 
 
 app = Flask(__name__)
+app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{DB_PATH}"
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
-
+db.init_app(app)
+with app.app_context():
+    real_tables = [
+        t for t in db.metadata.sorted_tables if not t.info.get("is_view")
+    ]
+    db.create_all(tables=real_tables)
 #  Поиск ID через UniProt — uniprot.org/help/api_queries
+
+tracker = Tracker()
+#limiter = InMemoryRateLimiter(calls=4, period=1.0)
+protloader = ProtDownloader(tracker=tracker, limiter=limiter)
 
 
 def build_query(chosen: str, value: str) -> str:
