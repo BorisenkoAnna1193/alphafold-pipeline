@@ -1,22 +1,81 @@
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import unique_constraint, func, select, text, event
 
 # run_id = datetime.now(timezone.utc).isoformat(timespec="seconds")
+db = SQLAlchemy()  # Initialize SQLAlchemy instance
 
+
+class DownloadsHistory(db.Model):
+    __tablename__ = "downloads_history"
+    id = db.Column(db.Integer, primary_key=True)
+    run_id = db.Column(db.String, nullable=False)
+    timestamp = db.Column(db.String, nullable=False)
+    entry_id = db.Column(db.String, nullable=False)
+    file_type = db.Column(db.String, nullable=False)
+    url = db.Column(db.String)
+    filename = db.Column(db.String)
+    status = db.Column(db.String, nullable=False)
+    http_status = db.Column(db.Integer)
+    error_message = db.Column(db.String)
+    size_bytes = db.Column(db.Integer)
+
+DOWNLOADS_CURRENT_STATE_ = """ 
+CREATE VIEW IF NOT EXISTS downloads_current_state AS (
+    SELECT 
+    id,
+    entry_id,
+    file_type,
+    url,
+    filename,
+    status,
+    http_status,
+    error_message,
+    attempts,
+    timestamp AS last_attempt_time,
+    size_bytes
+    FROM (
+        SELECT *,
+                ROW_NUMBER() OVER (PARTITION BY entry_id, file_type ORDER BY id DESC)
+                AS rn,
+                COUNT(*) OVER (PARTITION BY entry_id, file_type) AS attempts
+        FROM downloads_history
+    ) subquery
+    WHERE rn = 1
+);
+CREATE INDEX IF NOT EXISTS idx_history_run_id ON downloads_history (run_id);
+"""    
+
+event.listen(DownloadHistory.__table__,
+              'after_create',
+                lambda *args, **kwargs: 
+                db.session.execute(DOWNLOADS_CURRENT_STATE_))
+
+class DownloadsCurrentState(db.Model):
+    __tablename__ = "downloads_current_state"
+    __table_args__ = {"info": {"is_view": True}}
+    id = db.Column(db.Integer, primary_key=True)
+    entry_id = db.Column(db.String, primary_key=True)
+    file_type = db.Column(db.String, primary_key=True)
+    url = db.Column(db.String)
+    filename = db.Column(db.String)
+    status = db.Column(db.String, nullable=False)
+    http_status = db.Column(db.Integer)
+    error_message = db.Column(db.String)
+    attempts = db.Column(db.Integer, nullable=False)
+    last_attempt_time = db.Column(db.String, nullable=False)
+    size_bytes = db.Column(db.Integer)
 
 class Tracker:
-    def __init__(self, db_path, run_id=None):
-        if not run_id:
-            run_id = datetime.now(UTC).isoformat(timespec="seconds")
-        self.db_path = Path(db_path)
-        self.run_id = run_id
-        self.conn = sqlite3.connect(self.db_path)
-        self.conn.row_factory = sqlite3.Row
-        self.cursor = self.conn.cursor()
-        self._create_table()
+    def __init__(self,  run_id=None):
+        if run_id:
+            self.run_id = run_id
+        else: self.run_id = datetime.now(UTC).isoformat(timespec="seconds")
 
-    def record(
+
+    def add_record(
         self,
         entry_id,
         file_type,
@@ -28,106 +87,29 @@ class Tracker:
         size_bytes=None,
     ):
         timestamp = datetime.now(UTC).isoformat(timespec="seconds")
-        with self.conn:
-            self.cursor.execute(
-                """
-            INSERT INTO downloads_history (run_id, entry_id, file_type, timestamp, status, url, http_status, error_message, size_bytes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-                (
-                    self.run_id,
-                    entry_id,
-                    file_type,
-                    timestamp,
-                    status,
-                    url,
-                    http_status,
-                    error_message,
-                    size_bytes,
-                ),
-            )
-            self.cursor.execute(
-                """
-        INSERT INTO downloads_current_state (entry_id, file_type, url, filename, status, http_status,
-                                     error_message, attempts, last_attempt_time, size_bytes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-        ON CONFLICT (entry_id, file_type) DO UPDATE SET
-             url = excluded.url, filename = excluded.filename,
-             status = excluded.status, http_status = excluded.http_status,
-             error_message = excluded.error_message,
-                last_attempt_time = excluded.last_attempt_time,
-                size_bytes = excluded.size_bytes,
-                attempts = downloads_current_state.attempts + 1;
-        """,
-                (
-                    entry_id,
-                    file_type,
-                    url,
-                    filename,
-                    status,
-                    http_status,
-                    error_message,
-                    timestamp,
-                    size_bytes,
-                ),
-            )
+        new_record = DownloadsHistory(
+            run_id=self.run_id,
+            timestamp=timestamp,
+            entry_id=entry_id,
+            file_type=file_type,
+            url=url,
+            filename=filename,
+            status=status,
+            http_status=http_status,
+            error_message=error_message,
+            size_bytes=size_bytes,
+        )
+        db.session.add(new_record)
+        db.session.commit()
 
-    #  self.conn.commit()
-
-    def _create_table(self):
-        self.cursor.execute("""
-            CREATE TABLE IF NOT EXISTS downloads_current_state (
-                entry_id TEXT,
-                file_type TEXT,
-                url TEXT,
-                filename TEXT,
-                status TEXT,
-                http_status INTEGER,
-                error_message TEXT,
-                attempts INTEGER,
-                last_attempt_time TEXT,
-                size_bytes INTEGER,
-                PRIMARY KEY (entry_id, file_type) 
-            )
-                """)
-        self.cursor.execute("""
-            CREATE TABLE IF NOT EXISTS downloads_history(
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                run_id TEXT,
-                timestamp TEXT,
-                entry_id TEXT,
-                file_type TEXT,
-                url TEXT,
-                status TEXT,
-                http_status INTEGER,
-                error_message TEXT,
-                size_bytes INTEGER
-            )
-                """)
-        self.cursor.execute("""
-           CREATE INDEX IF NOT EXISTS idx_history_run_id ON downloads_history (run_id);
-        """)
-        self.conn.commit()
-
-    def close(self):
-        self.conn.close()
 
     def get_records_history(self):
-        self.cursor.execute("SELECT * FROM downloads_history")
-        return self.cursor.fetchall()
+        return DownloadsHistory.query.all()
+
 
     def get_records_current_state(self):
-        self.cursor.execute("SELECT * FROM downloads_current_state")
-        return self.cursor.fetchall()
+        return DownloadsCurrentState.query.all()
 
-    def get(self, entry_id, file_type):
-        self.cursor.execute(
-            """
-        SELECT * FROM downloads_current_state WHERE entry_id = ? AND file_type = ?;
-        """,
-            (entry_id, file_type),
-        )
-        return self.cursor.fetchone()  # fetchall() всегда возвращает список (может пустой) и никогда не возвращает None
 
     def should_download(self, entry_id, file_type, file_path):
         row = self.get(entry_id, file_type)
@@ -139,5 +121,4 @@ class Tracker:
             file_path = Path(file_path)
             if file_path.exists() and file_path.stat().st_size > 0:
                 return False  # уже есть, качать не нужно
-
         return True  # Download if the last status was not 'success'
