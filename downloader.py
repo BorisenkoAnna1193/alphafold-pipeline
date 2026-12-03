@@ -7,8 +7,8 @@ import requests  # to make HTTP requests to the API
 from requests.adapters import HTTPAdapter, Retry
 
 from tracker import Tracker
-
-# from limiter import BaseRateLimiter
+from urllib.parse import urlparse, parse_qs
+from rate_limiter import RateLimiter
 
 
 AFDB_API = "https://alphafold.ebi.ac.uk/api/prediction/{acc}"
@@ -40,9 +40,10 @@ RE_NEXT_LINK = re.compile(r'<(.+)>; rel="next"')
 
 
 class ProtDownloader:
-    def __init__(self, tracker: Tracker):  # , limiter=None):
+    def __init__(self, tracker: Tracker, limiters: dict[str, RateLimiter] | None = None):
         self.session = requests.Session()
         self.tracker = tracker
+        self.limiters = limiters or {}
         retries = Retry(
             total=5,
             backoff_factor=1,
@@ -53,7 +54,11 @@ class ProtDownloader:
 
     def _get(self, url: str, **kwargs) -> requests.Response:
         """Единая точка для всех GET-запросов: ждёт слот лимитера и использует сессию с Retry."""
-        # self.limiter.wait_for_slot()  # TODO: включить, когда будет реализован limiter
+        parsed_url = urlparse(url)
+        limiter = self.limiters.get(parsed_url.netloc)
+        if limiter:
+            limiter.wait_for_slot()
+            print(f"Waiting for rate limiter slot before requesting {url}")
         return self.session.get(url, **kwargs)
 
     def get_next_link(self, headers) -> str | None:
@@ -65,7 +70,7 @@ class ProtDownloader:
 
     def get_batch(self, batch_url):
         while batch_url:
-            response = self.session.get(batch_url)
+            response = self._get(batch_url, timeout=30)
             response.raise_for_status()
             total = response.headers["x-total-results"]
             yield response, total

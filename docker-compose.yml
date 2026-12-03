@@ -1,0 +1,12 @@
+services:
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:0e37bf3b452dbea1f62d0782961a91304e051460f3b87cfd6bc65a5acdd66560
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000" 
+      - "127.0.0.1:9001:9001" 
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - ./mini-o-data:/data

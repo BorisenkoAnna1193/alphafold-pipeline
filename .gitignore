@@ -13,7 +13,8 @@ raw_data/
 *.pdb
 *.png
 downloads/
+mini-o-data/
 # Секреты
 .env
 claude_notes.md
-
+test_script.py

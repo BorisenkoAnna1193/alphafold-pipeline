@@ -19,6 +19,7 @@ from flask import Flask, render_template, request
 
 from downloader import DB_PATH, FILE_TYPES, LIMIT, ProtDownloader
 from tracker import Tracker, db
+from rate_limiter import RateLimiter
 
 BASE_DIR = Path(__file__).resolve().parent
 REFS_DIR = BASE_DIR / "uniprot_dicts"
@@ -51,8 +52,11 @@ with app.app_context():
 #  Поиск ID через UniProt — uniprot.org/help/api_queries
 
 tracker = Tracker()
-# limiter = InMemoryRateLimiter(calls=4, period=1.0)
-protloader = ProtDownloader(tracker=tracker)  # . , limiter=limiter)
+limiters = {
+    "rest.uniprot.org": RateLimiter(min_interval=0.2),
+    "alphafold.ebi.ac.uk": RateLimiter(min_interval=0.25),
+}
+protloader = ProtDownloader(tracker=tracker, limiters=limiters)
 
 
 def build_query(chosen: str, value: str) -> str:

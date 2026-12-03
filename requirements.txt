@@ -1,2 +1,10 @@
 requests
+blake3
+boto3
+minio
+biopython
+pyyaml
+flask
+sqlalchemy
+flask_sqlalchemy
 ipykernel
