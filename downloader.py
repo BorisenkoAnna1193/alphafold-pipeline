@@ -1,10 +1,13 @@
-import os  # to work with the file system
-import re # to use regular expressions for parsing URLs
 import csv  # to read and write CSV files
+import os  # to work with the file system
+import re  # to use regular expressions for parsing URLs
+from pathlib import Path
+
 import requests  # to make HTTP requests to the API
 from requests.adapters import HTTPAdapter, Retry
+
 from tracker import Tracker
-from pathlib import Path
+
 # from limiter import BaseRateLimiter
 
 
@@ -35,9 +38,9 @@ FILE_TYPES = {
 
 RE_NEXT_LINK = re.compile(r'<(.+)>; rel="next"')
 
-class ProtDownloader:
 
-    def __init__(self, tracker: Tracker): #, limiter=None):
+class ProtDownloader:
+    def __init__(self, tracker: Tracker):  # , limiter=None):
         self.session = requests.Session()
         self.tracker = tracker
         retries = Retry(
@@ -46,11 +49,11 @@ class ProtDownloader:
             status_forcelist=[429, 500, 502, 503, 504],
             allowed_methods=["HEAD", "GET", "OPTIONS"],
         )
-        self.session.mount("https://", HTTPAdapter(max_retries=retries))    
+        self.session.mount("https://", HTTPAdapter(max_retries=retries))
 
     def _get(self, url: str, **kwargs) -> requests.Response:
         """Единая точка для всех GET-запросов: ждёт слот лимитера и использует сессию с Retry."""
-        self.limiter.wait_for_slot()
+        # self.limiter.wait_for_slot()  # TODO: включить, когда будет реализован limiter
         return self.session.get(url, **kwargs)
 
     def get_next_link(self, headers) -> str | None:
@@ -60,14 +63,13 @@ class ProtDownloader:
                 return match.group(1)
         return None
 
-    def get_batch(self,batch_url):
+    def get_batch(self, batch_url):
         while batch_url:
             response = self.session.get(batch_url)
             response.raise_for_status()
             total = response.headers["x-total-results"]
             yield response, total
             batch_url = self.get_next_link(response.headers)
-
 
     def search_url(self, query: str, size: int) -> str:
         return (
@@ -84,7 +86,6 @@ class ProtDownloader:
             .prepare()
             .url
         )
-
 
     def search_uniprot(self, query: str, limit: int) -> tuple[list[dict], int]:
         url = self.search_url(query, size=500)
@@ -104,7 +105,6 @@ class ProtDownloader:
                 break
         return proteins, int(total)
 
-
     # --------------------------------------------------------------------------- #
     #  1. Get response from API endpoint
     #  This section defines a function to retrieve protein structure prediction data from the AlphaFold Database
@@ -119,7 +119,9 @@ class ProtDownloader:
         Returns:
         dict or str: A dictionary containing the API response (usually a list of prediction entries) if the request is successful (HTTP status code 200).
         Returns an error message string if the request fails."""
-        uniprot_id = uniprot_id.upper()  # this will ensure that the UniProt ID is uppercase
+        uniprot_id = (
+            uniprot_id.upper()
+        )  # this will ensure that the UniProt ID is uppercase
         request_url = (
             AFDB_API_BASE_URL + uniprot_id
         )  # construct the full URL by appending the base URL and the UniProt ID
@@ -139,7 +141,6 @@ class ProtDownloader:
                 )
             return None
 
-
     # --------------------------------------------------------------------------- #
     #  2. Programmatic file download
     #  A significant advantage of utilizing API endpoints is the ability to automate data retrieval,
@@ -152,7 +153,10 @@ class ProtDownloader:
         """Из одной записи API собрать словарь «тип файла → ссылка».
         file_type = "all" — все доступные, иначе только один тип."""
         urls_to_download = {}
-        for ftype, (field, _, ) in FILE_TYPES.items():  # check it was successful and that we have a list
+        for ftype, (
+            field,
+            _,
+        ) in FILE_TYPES.items():  # check it was successful and that we have a list
             if ftype != "all" and ftype != file_type:
                 continue
             if entry.get(field):  # #check it was successful and that we have a list
@@ -166,12 +170,16 @@ class ProtDownloader:
             print("No downloable URLs found in the API response.")
         return urls_to_download
 
-
-    def download_files( self, url_dictionary: dict, destination_path: Path, tracker: Tracker, entry_id: str
-        ) -> dict:
-        destination_path.mkdir(parents=True, exist_ok=True) 
+    def download_files(
+        self,
+        url_dictionary: dict,
+        destination_path: Path,
+        tracker: Tracker,
+        entry_id: str,
+    ) -> dict:
+        destination_path.mkdir(parents=True, exist_ok=True)
         if not destination_path.exists():  # if the folder doesn't exist
-         os.makedirs(destination_path)
+            os.makedirs(destination_path)
 
         downloaded = 0
         skipped = 0
@@ -182,7 +190,9 @@ class ProtDownloader:
                 continue
             original_filename = url.split("/")[-1]
             file_extension = (
-                "." + original_filename.split(".")[-1] if "." in original_filename else ""
+                "." + original_filename.split(".")[-1]
+                if "." in original_filename
+                else ""
             )
 
             if file_type == "cif":
@@ -215,7 +225,7 @@ class ProtDownloader:
                     )  # Rename to final filename after download
                     #   print(f"  ✅ Successfully downloaded: {filename}")
                     size = full_file_path.stat().st_size
-                    self.tracker.record(
+                    self.tracker.add_record(
                         entry_id,
                         file_type,
                         "ok",
@@ -227,7 +237,7 @@ class ProtDownloader:
                     downloaded += 1
                 elif file_response.status_code == 404:
                     print(f"Not found on server: {file_type}")
-                    tracker.record(
+                    self.tracker.add_record(
                         entry_id,
                         file_type,
                         "not_found",
@@ -241,7 +251,7 @@ class ProtDownloader:
                     print(
                         f"  ❌ Failed to download {file_type}. Status: {file_response.status_code} - {file_response.reason}"
                     )
-                    tracker.record(
+                    self.tracker.add_record(
                         entry_id,
                         file_type,
                         "failed",
@@ -254,15 +264,25 @@ class ProtDownloader:
 
             except requests.exceptions.RequestException as e:
                 print(f"  🚫 Error downloading {file_type} from {url}: {e}")
-                self.tracker.record(
-                entry_id, file_type, "failed", filename=filename, url=url, error_message=str(e)
-                    )
+                self.tracker.add_record(
+                    entry_id,
+                    file_type,
+                    "failed",
+                    filename=filename,
+                    url=url,
+                    error_message=str(e),
+                )
                 failed += 1
             except Exception as e:
                 print(f"  🛑 An unexpected error occurred with {file_type}: {e}")
                 print("-" * 20)  # Separator for each file download attempt
-                tracker.record(
-                entry_id, file_type, "failed", filename=filename, url=url, error_message=str(e)
+                self.tracker.add_record(
+                    entry_id,
+                    file_type,
+                    "failed",
+                    filename=filename,
+                    url=url,
+                    error_message=str(e),
                 )
                 failed += 1
 
@@ -271,7 +291,6 @@ class ProtDownloader:
 
     def download(self, query: str, wanted: str, out: Path) -> dict:
         out.mkdir(parents=True, exist_ok=True)
-        tracker = Tracker(DB_PATH)
         proteins, total = self.search_uniprot(query, LIMIT)
         stats = {
             "total": total,
@@ -284,32 +303,31 @@ class ProtDownloader:
             "failed": 0,
         }
         rows = []
-        try:
-            for protein in proteins:
-                acc = protein["Entry"]
-                api_response = self.get_afdb_response(acc)
-                if not (isinstance(api_response, list) and api_response):
-                    stats["no model"] += 1
-                    rows.append({**protein, "model": "", "status": "no model", "plddt": ""})
-                    continue
-                stats["ok"] += 1
-                for entry in api_response:
-                    urls_to_download = self.collect_urls(entry, wanted)
-                    res = self.download_files(urls_to_download, out, tracker, entry["entryId"])
-                    stats["files"] += res["downloaded"]
-                    stats["skipped"] += res["skipped"]
-                    stats["failed"] += res["failed"]
-                    stats["models"] += 1
-                    rows.append(
-                        {
-                            **protein,
-                            "model": entry["entryId"],
-                            "status": "ok",
-                            "plddt": entry.get("globalMetricValue", ""),
-                        }
-                    )
-        finally:
-            tracker.close()
+        for protein in proteins:
+            acc = protein["Entry"]
+            api_response = self.get_afdb_response(acc)
+            if not (isinstance(api_response, list) and api_response):
+                stats["no model"] += 1
+                rows.append({**protein, "model": "", "status": "no model", "plddt": ""})
+                continue
+            stats["ok"] += 1
+            for entry in api_response:
+                urls_to_download = self.collect_urls(entry, wanted)
+                res = self.download_files(
+                    urls_to_download, out, self.tracker, entry["entryId"]
+                )
+                stats["files"] += res["downloaded"]
+                stats["skipped"] += res["skipped"]
+                stats["failed"] += res["failed"]
+                stats["models"] += 1
+                rows.append(
+                    {
+                        **protein,
+                        "model": entry["entryId"],
+                        "status": "ok",
+                        "plddt": entry.get("globalMetricValue", ""),
+                    }
+                )
 
         with open(out / "metadata.tsv", "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(
@@ -318,6 +336,7 @@ class ProtDownloader:
             writer.writeheader()
             writer.writerows(rows)
         return stats
+
 
 # def get_afdb_response(uniprot_id):
 #     """
@@ -352,7 +371,6 @@ class ProtDownloader:
 #             print(
 #                 f"ℹ️  Hint: A status code of 404/400 often means the UniProt ID '{uniprot_id}' is not available in the AlphaFold Database or the ID is incorrect."
 #             )
-
 
 
 # def download_files(url_dictionary):

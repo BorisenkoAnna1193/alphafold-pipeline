@@ -1,4 +1,3 @@
-
 """
 
 
@@ -17,10 +16,9 @@ from pathlib import Path
 
 import requests  # to make HTTP requests to the API
 from flask import Flask, render_template, request
-from requests.adapters import HTTPAdapter, Retry
-from downloader import ProtDownloader, LIMIT, FILE_TYPES
-from tracker import Tracker, db
 
+from downloader import DB_PATH, FILE_TYPES, LIMIT, ProtDownloader
+from tracker import Tracker, db
 
 BASE_DIR = Path(__file__).resolve().parent
 REFS_DIR = BASE_DIR / "uniprot_dicts"
@@ -34,7 +32,6 @@ FILTERS = {
 }
 
 
-
 FORMATS = {key: (None, None, title) for key, (_, title) in FILE_TYPES.items()}
 FORMATS["all"] = (
     None,
@@ -43,23 +40,19 @@ FORMATS["all"] = (
 )  # такая возможность есть только в коллабе, в вебе не нужна ???
 
 
-
-
 app = Flask(__name__)
 app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{DB_PATH}"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 db.init_app(app)
 with app.app_context():
-    real_tables = [
-        t for t in db.metadata.sorted_tables if not t.info.get("is_view")
-    ]
-    db.create_all(tables=real_tables)
+    real_tables = [t for t in db.metadata.sorted_tables if not t.info.get("is_view")]
+    db.metadata.create_all(bind=db.engine, tables=real_tables)
 #  Поиск ID через UniProt — uniprot.org/help/api_queries
 
 tracker = Tracker()
-#limiter = InMemoryRateLimiter(calls=4, period=1.0)
-protloader = ProtDownloader(tracker=tracker, limiter=limiter)
+# limiter = InMemoryRateLimiter(calls=4, period=1.0)
+protloader = ProtDownloader(tracker=tracker)  # . , limiter=limiter)
 
 
 def build_query(chosen: str, value: str) -> str:
@@ -79,6 +72,7 @@ def build_query(chosen: str, value: str) -> str:
             else f"keyword:{quoted}"
         )
     return f"(database:alphafolddb) AND ({condition})"
+
 
 def read_csv(name: str) -> list[dict]:
     path = REFS_DIR / name
