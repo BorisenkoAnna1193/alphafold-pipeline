@@ -17,9 +17,9 @@ from pathlib import Path
 import requests  # to make HTTP requests to the API
 from flask import Flask, render_template, request
 
-from downloader import DB_PATH, FILE_TYPES, LIMIT, ProtDownloader
-from tracker import Tracker, db
-from rate_limiter import RateLimiter
+from protein_api.downloader import DB_PATH, FILE_TYPES, LIMIT, ProtDownloader
+from protein_api.rate_limiter import RateLimiter
+from protein_api.tracker import Tracker, db
 
 BASE_DIR = Path(__file__).resolve().parent
 REFS_DIR = BASE_DIR / "uniprot_dicts"

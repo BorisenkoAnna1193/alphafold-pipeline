@@ -2,23 +2,20 @@ import csv  # to read and write CSV files
 import os  # to work with the file system
 import re  # to use regular expressions for parsing URLs
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests  # to make HTTP requests to the API
 from requests.adapters import HTTPAdapter, Retry
 
-from tracker import Tracker
-from urllib.parse import urlparse, parse_qs
-from rate_limiter import RateLimiter
+from .rate_limiter import RateLimiter
+from .tracker import Tracker
 
+# split into 2 classes - for uniport and for alphafold,
+# хорошо бы переписать сразу в minio
 
 AFDB_API = "https://alphafold.ebi.ac.uk/api/prediction/{acc}"
 UNIPROT_API = "https://rest.uniprot.org"
 
-BASE_DIR = Path(__file__).resolve().parent
-REFS_DIR = BASE_DIR / "uniprot_dicts"
-OUT_DIR = BASE_DIR / "downloads"
-
-DB_PATH = OUT_DIR / "downloads.db"
 
 UNIPROT_SEARCH = "https://rest.uniprot.org/uniprotkb/search"
 AFDB_API_BASE_URL = "https://alphafold.ebi.ac.uk/api/prediction/"
@@ -40,7 +37,9 @@ RE_NEXT_LINK = re.compile(r'<(.+)>; rel="next"')
 
 
 class ProtDownloader:
-    def __init__(self, tracker: Tracker, limiters: dict[str, RateLimiter] | None = None):
+    def __init__(
+        self, tracker: Tracker, limiters: dict[str, RateLimiter] | None = None
+    ):
         self.session = requests.Session()
         self.tracker = tracker
         self.limiters = limiters or {}
