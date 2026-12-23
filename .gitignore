@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.ruff_cache/
+# macOS и VSCode
+.DS_Store
+.vscode/
+*.code-workspace
+# Скачанные данные
+raw_data/
+data/
+src/ 
+*.cif
+*.pdb
+*.png
+downloads/
+# Секреты
+.env
+exploration_script.py
